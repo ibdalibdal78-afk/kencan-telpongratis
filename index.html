@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Aplikasi Kencan & Telepon Gratis</title>
+    <style>
+        /* Desain Tampilan Aplikasi */
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background: #fff0f5; margin: 0; padding: 20px; display: flex; flex-direction: column; align-items: center; }
+        .container { background: white; padding: 20px; border-radius: 15px; box-shadow: 0 4px 10px rgba(0,0,0,0.1); width: 100%; max-width: 400px; text-align: center; }
+        h2 { color: #ff69b4; margin-top: 0; }
+        #chatbox { height: 250px; border: 1px solid #ffe4e1; border-radius: 10px; overflow-y: auto; background: #fffaf0; padding: 10px; text-align: left; margin-bottom: 15px; }
+        .msg { margin: 5px 0; padding: 8px 12px; border-radius: 15px; max-width: 80%; display: inline-block; word-wrap: break-word; }
+        .msg.kamu { background: #ffb6c1; float: right; clear: both; text-align: right; }
+        .msg.teman { background: #e0ffff; float: left; clear: both; }
+        .input-group { display: flex; gap: 5px; margin-bottom: 15px; }
+        input { flex: 1; padding: 10px; border: 1px solid #ccc; border-radius: 20px; outline: none; }
+        button { background: #ff69b4; color: white; border: none; padding: 10px 20px; border-radius: 20px; font-weight: bold; cursor: pointer; }
+        button:hover { background: #ff1493; }
+        .btn-call { background: #32cd32; width: 100%; padding: 12px; border-radius: 20px; color: white; font-size: 16px; font-weight: bold; border: none; cursor: pointer; }
+        .btn-call:hover { background: #228b22; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h2>💖 Kencan & Telepon Gratis</h2>
+    
+    <!-- Kotak Chat -->
+    <div id="chatbox"></div>
+    
+    <!-- Input Pesan -->
+    <div class="input-group">
+        <input type="text" id="messageInput" placeholder="Ketik pesan chat...">
+        <button onclick="sendMessage()">Kirim</button>
+    </div>
+    
+    <!-- Tombol Telepon -->
+    <button class="btn-call" onclick="startCall()">📞 Mulai Telepon Suara</button>
+</div>
+
+<!-- Elemen Audio untuk Telepon (Tersembunyi) -->
+<audio id="localAudio" autoplay muted style="display:none;"></audio>
+<audio id="remoteAudio" autoplay style="display:none;"></audio>
+
+<script>
+    // Agar langsung bisa dicoba tanpa ribet, kita pakai server broker publik gratis (Signaling)
+    // Catatan: Ganti 'ruang-kencan-rahasia' dengan nama unik bebas agar tidak bentrok dengan orang lain
+    const roomName = 'ruang-kencan-rahasia'; 
+    const ws = new WebSocket(`wss://connect.websocket.in/v3/1?api_key=public&room=${roomName}`);
+    
+    const chatbox = document.getElementById('chatbox');
+    const messageInput = document.getElementById('messageInput');
+    let localStream;
+    let peerConnection;
+    
+    // Server Google Gratis untuk menghubungkan koneksi telepon antar HP (WebRTC)
+    const rtcConfig = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] };
+
+    ws.onmessage = async (event) => {
+        const data = JSON.parse(event.data);
+        
+        if (data.type === 'chat') {
+            tampilkanPesan(data.text, 'teman');
+        } else if (data.type === 'offer') {
+            await siapkanTelepon();
+            await peerConnection.setRemoteDescription(new RTCSessionDescription(data.offer));
+            const answer = await peerConnection.createAnswer();
+            await peerConnection.setLocalDescription(answer);
+            ws.send(JSON.stringify({ type: 'answer', answer }));
+        } else if (data.type === 'answer') {
+            await peerConnection.setRemoteDescription(new RTCSessionDescription(data.answer));
+        } else if (data.type === 'candidate') {
+            await peerConnection.addIceCandidate(new RTCIceCandidate(data.candidate));
+        }
+    };
+
+    function tampilkanPesan(teks, pengirim) {
+        const kelas = pengirim === 'kamu' ? 'kamu' : 'teman';
+        chatbox.innerHTML += `<div class="msg ${kelas}">${teks}</div><div style="clear:both;"></div>`;
+        chatbox.scrollTop = chatbox.scrollHeight; // Auto scroll ke bawah
+    }
+
+    function sendMessage() {
+        const pesan = messageInput.value.trim();
+        if (pesan === '') return;
+        
+        tampilkanPesan(pesan, 'kamu');
+        ws.send(JSON.stringify({ type: 'chat', text: pesan }));
+        messageInput.value = '';
+    }
+
+    async function siapkanTelepon() {
+        // Meminta izin mikrofon HP
+        localStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        document.getElementById('localAudio').srcObject = localStream;
+        
+        peerConnection = new RTCPeerConnection(rtcConfig);
+        
+        // Masukkan suara kita ke sistem konektor
+        localStream.getTracks().forEach(track => peerConnection.addTrack(track, localStream));
+        
+        // Jika menerima suara dari HP teman, putar di speaker
+        peerConnection.ontrack = event => {
+            document.getElementById('remoteAudio').srcObject = event.streams[0];
+        };
+        
+        peerConnection.onicecandidate = event => {
+            if (event.candidate) {
+                ws.send(JSON.stringify({ type: 'candidate', candidate: event.candidate }));
+            }
+        };
+    }
+
+    async function startCall() {
+        await siapkanTelepon();
+        const offer = await peerConnection.createOffer();
+        await peerConnection.setLocalDescription(offer);
+        ws.send(JSON.stringify({ type: 'offer', offer }));
+        alert("Sedang memanggil... Pastikan pacar/teman kamu juga sudah membuka aplikasi ini.");
+    }
+</script>
+
+</body>
+</html>
